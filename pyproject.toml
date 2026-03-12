@@ -1,0 +1,16 @@
+[project]
+name = "comic-rabbit"
+version = "0.1.0"
+description = "Add your description here"
+readme = "README.md"
+requires-python = ">=3.10"
+dependencies = [
+    "beautifulsoup4>=4.14.3",
+    "jmcomic>=2.6.15",
+    "lxml>=6.0.2",
+    "lzstring>=1.0.4",
+    "pillow>=12.1.1",
+    "pyyaml>=6.0.3",
+    "requests>=2.32.5",
+    "tqdm>=4.67.3",
+]
