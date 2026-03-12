@@ -1,4 +1,3 @@
-import argparse
 import codecs
 import re
 from pathlib import Path
@@ -15,11 +14,28 @@ from urllib3.util.retry import Retry
 
 
 class ManhuaguiDownloader:
+    """Manhuagui 漫画下载器。
+    调用示例：
+    ```python
+        from pathlib import Path
+        from src.manhuagui_downloader import ManhuaguiDownloader
+
+        downloader = ManhuaguiDownloader(output_root=Path("data/manhuagui"))
+        files = downloader.download(50688)
+    ```
+    """
+
     def __init__(
         self,
         output_root: Path = Path("data/manhuagui"),
         timeout: int = 20,
     ) -> None:
+        """初始化下载器。
+
+        Args:
+            output_root: 图片下载根目录。
+            timeout: 单次请求超时时间（秒）。
+        """
         self.output_root = output_root
         self.timeout = timeout
         self.session = requests.Session()
@@ -44,6 +60,19 @@ class ManhuaguiDownloader:
         self.session.mount("http://", adapter)
 
     def download(self, comic_id: int) -> List[Path]:
+        """下载指定漫画（默认下载概览页的“开始阅读”章节）。
+
+        Args:
+            comic_id: 漫画 ID，例如 `50688`。
+
+        Returns:
+            下载完成后的本地图片路径列表（按页顺序）。
+
+        Raises:
+            RuntimeError: 章节解析或下载结果为空时抛出。
+            ValueError: 章节页无法解析出阅读配置时抛出。
+            RequestException: 网络请求失败时由底层抛出并包装。
+        """
         chapter_url, chapter_html = self._resolve_chapter_page(comic_id)
         chapter_soup = BeautifulSoup(chapter_html, "lxml")
 
@@ -69,31 +98,32 @@ class ManhuaguiDownloader:
         return downloaded_files
 
     def _resolve_chapter_page(self, comic_id: int) -> Tuple[str, str]:
+        """解析漫画概览页并返回第一章链接与章节 HTML。"""
         last_error: Optional[Exception] = None
-        for comic_url in self._comic_url_candidates(comic_id):
-            try:
-                overview_html = self._fetch_text(comic_url)
-                overview_soup = BeautifulSoup(overview_html, "lxml")
-                chapter_url = self._get_first_chapter_url(comic_url, overview_soup)
-                chapter_html = self._fetch_text(chapter_url)
-                return chapter_url, chapter_html
-            except Exception as exc:
-                last_error = exc
+        comic_url = self._comic_url_candidates(comic_id)
+        try:
+            overview_html = self._fetch_text(comic_url)
+            overview_soup = BeautifulSoup(overview_html, "lxml")
+            chapter_url = self._get_first_chapter_url(comic_url, overview_soup)
+            chapter_html = self._fetch_text(chapter_url)
+            return chapter_url, chapter_html
+        except Exception as exc:
+            last_error = exc
 
         raise RuntimeError(f"无法获取漫画详情页，comic_id={comic_id}") from last_error
 
     def _comic_url_candidates(self, comic_id: int) -> Iterable[str]:
-        return (
-            f"https://m.manhuagui.com/comic/{comic_id}/",
-            f"https://www.manhuagui.com/comic/{comic_id}/",
-        )
+        """生成可尝试的漫画概览页 URL。"""
+        return f"https://m.manhuagui.com/comic/{comic_id}/"
 
     def _fetch_text(self, url: str) -> str:
+        """请求文本页面并返回 HTML 字符串。"""
         response = self.session.get(url, timeout=self.timeout)
         response.raise_for_status()
         return response.text
 
     def _get_first_chapter_url(self, comic_url: str, soup: BeautifulSoup) -> str:
+        """从概览页中提取“开始阅读”对应章节 URL。"""
         node = soup.select_one("div.book-btn a.btn-read")
         if node is None:
             raise ValueError(f"未找到阅读入口: {comic_url}")
@@ -104,12 +134,14 @@ class ManhuaguiDownloader:
         return urljoin(comic_url + "/", href)
 
     def _extract_title(self, soup: BeautifulSoup, comic_id: int) -> str:
+        """提取漫画标题并做文件名安全化。"""
         title_node = soup.select_one("#mangaTitle > a")
         if title_node and title_node.text.strip():
             return self._safe_name(title_node.text.strip())
         return f"comic_{comic_id}"
 
     def _build_image_urls_from_chapter_html(self, html: str) -> List[str]:
+        """从章节 HTML 构造全部图片 URL。"""
         chapter_info = self._extract_reader_info(html)
         if chapter_info is None:
             raise ValueError("未在章节页中解析到 SMH.reader 配置")
@@ -130,6 +162,7 @@ class ManhuaguiDownloader:
     def _extract_reader_info(
         self, html: str
     ) -> Optional[Tuple[str, List[str], Dict[str, str]]]:
+        """解析 `SMH.reader` 配置并返回 `(host, images, sl)`。"""
         unpacked = self._unpack_reader_script(html)
         if not unpacked:
             return None
@@ -157,6 +190,14 @@ class ManhuaguiDownloader:
         return host, images, sl
 
     def _unpack_reader_script(self, html: str) -> str:
+        """解包章节页内的前端混淆脚本。
+
+        站点会将章节配置打包为形如 `window["eval"](function(...){...})` 的脚本。
+        这里通过：
+        1) 提取 payload/base/count/compressed_symbols；
+        2) 使用 `LZString.decompressFromBase64` 解压 symbols；
+        3) 按站点的 base62 token 规则替换还原源码。
+        """
         soup = BeautifulSoup(html, "lxml")
         packed_script = ""
         for script in soup.select("script"):
@@ -198,6 +239,7 @@ class ManhuaguiDownloader:
 
     @staticmethod
     def _to_custom_base(value: int, base: int) -> str:
+        """将十进制整数转换为站点脚本使用的 base62 token。"""
         chars = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
         if value == 0:
             return "0"
@@ -210,6 +252,7 @@ class ManhuaguiDownloader:
         return out
 
     def _extract_string_field(self, js_object: str, key: str) -> str:
+        """从 JS 对象字面量中提取字符串字段。"""
         match = re.search(
             rf"(?:['\"])?{re.escape(key)}(?:['\"])?\s*:\s*(['\"])(.*?)\1",
             js_object,
@@ -218,6 +261,7 @@ class ManhuaguiDownloader:
         return match.group(2).strip() if match else ""
 
     def _extract_array_field(self, js_object: str, key: str) -> List[str]:
+        """从 JS 对象字面量中提取数组字段（字符串数组）。"""
         key_match = re.search(
             rf"(?:['\"])?{re.escape(key)}(?:['\"])?\s*:\s*\[",
             js_object,
@@ -237,6 +281,7 @@ class ManhuaguiDownloader:
         ]
 
     def _extract_object_field(self, js_object: str, key: str) -> Dict[str, str]:
+        """从 JS 对象字面量中提取子对象字段（字符串/数字值）。"""
         key_match = re.search(
             rf"(?:['\"])?{re.escape(key)}(?:['\"])?\s*:\s*\{{",
             js_object,
@@ -263,6 +308,7 @@ class ManhuaguiDownloader:
     def _find_matching_bracket(
         self, text: str, start_index: int, left: str, right: str
     ) -> int:
+        """在字符串中查找匹配括号位置（忽略引号内内容）。"""
         depth = 0
         quote: Optional[str] = None
         escape = False
@@ -293,6 +339,7 @@ class ManhuaguiDownloader:
         return -1
 
     def _download_file(self, url: str, target_path: Path) -> None:
+        """下载单个文件到本地路径。"""
         try:
             with self.session.get(url, timeout=self.timeout, stream=True) as response:
                 response.raise_for_status()
@@ -305,6 +352,7 @@ class ManhuaguiDownloader:
 
     @staticmethod
     def _safe_name(text: str) -> str:
+        """将任意标题转换为安全文件名。"""
         return re.sub(r"[\\/:*?\"<>|]+", "_", text).strip() or "untitled"
 
 
