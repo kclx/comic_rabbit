@@ -1,16 +1,27 @@
 [project]
 name = "comic-rabbit"
 version = "0.1.0"
-description = "Add your description here"
+description = "Manga download and PDF tooling for JM and Manhuagui workflows"
 readme = "README.md"
-requires-python = ">=3.10"
+requires-python = ">=3.9"
 dependencies = [
     "beautifulsoup4>=4.14.3",
     "jmcomic>=2.6.15",
     "lxml>=6.0.2",
     "lzstring>=1.0.4",
     "pillow>=12.1.1",
+    "pypdf>=6.10.0",
     "pyyaml>=6.0.3",
     "requests>=2.32.5",
     "tqdm>=4.67.3",
 ]
+
+[project.scripts]
+comic-rabbit = "comic_rabbit.cli:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/comic_rabbit"]
